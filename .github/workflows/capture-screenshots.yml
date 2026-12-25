@@ -1,0 +1,54 @@
+name: Capture responsive website screenshots
+on:
+  push:
+    branches: [capture-responsive-screenshots]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Capture full page
+        shell: bash
+        run: |
+          mkdir -p screenshots
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({headless:true});
+          const devices = [
+            {name:'desktop', width:1440, height:900, deviceScaleFactor:1},
+            {name:'tablet', width:768, height:1024, deviceScaleFactor:1},
+            {name:'mobile', width:390, height:844, deviceScaleFactor:2}
+          ];
+          for(const d of devices){
+            const page=await browser.newPage({viewport:{width:d.width,height:d.height},deviceScaleFactor:d.deviceScaleFactor,isMobile:d.name==='mobile',hasTouch:d.name!=='desktop'});
+            await page.goto('file://'+process.cwd()+'/index.html',{waitUntil:'load'});
+            await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(x=>x.decode().catch(()=>{})));});
+            const cookie=page.locator('#cookieOK');
+            if(await cookie.isVisible())await cookie.click();
+            await page.waitForTimeout(1400);
+            const max=await page.evaluate(()=>document.documentElement.scrollHeight);
+            for(let y=0;y<max;y+=Math.floor(d.height*.65)){
+              await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),y);
+              await page.waitForTimeout(420);
+            }
+            await page.waitForTimeout(1500);
+            await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+            await page.waitForTimeout(900);
+            await page.screenshot({path:'screenshots/SelfMap-'+d.name+'.png',fullPage:true,animations:'disabled'});
+            console.log(d.name,await page.evaluate(()=>({w:innerWidth,h:document.documentElement.scrollHeight})));
+            await page.close();
+          }
+          await browser.close();
+          JS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SelfMap-full-page-screenshots
+          path: screenshots/
+          retention-days: 7
